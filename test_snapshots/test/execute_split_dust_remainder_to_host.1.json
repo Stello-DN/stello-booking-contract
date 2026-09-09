@@ -1417,6 +1417,14 @@
                   "val": {
                     "i128": "2"
                   }
+                },
+                {
+                  "key": {
+                    "symbol": "traveller_amount"
+                  },
+                  "val": {
+                    "i128": "0"
+                  }
                 }
               ]
             }
