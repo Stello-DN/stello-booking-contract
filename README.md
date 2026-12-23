@@ -227,3 +227,7 @@ Do **not** call `initialize` after deployment — that entrypoint no longer exis
 Use testnet USDC SAC for `token`. Do not commit real production addresses into docs or scripts.
 
 > Note: SDK was bumped from 23.x → 27.x because `soroban-env-host` 23 resolves `ed25519-dalek >=2` to 3.x, which breaks `cargo test` with rand 0.8.
+
+## Contributor guide
+
+[Codex instructions](AGENTS.md) · [Architecture](docs/ARCHITECTURE.md) · [Stack](docs/TECH_STACK.md) · [Development](docs/DEVELOPMENT.md) · [Environment](.env.example)
