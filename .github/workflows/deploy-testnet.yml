@@ -178,7 +178,7 @@ jobs:
 
           for required in \
             __constructor book update_booking lock_escrow check_in complete execute_split \
-            cancel_by_host cancel_by_traveller open_dispute resolve_dispute \
+            cancel_by_host cancel_by_traveller cancel_with_terms open_dispute resolve_dispute \
             get_config get_booking get_booking_state get_booking_id_by_ref get_booking_by_ref \
             get_total_escrowed get_cancel_settlement upgrade contract_version
           do
@@ -657,7 +657,7 @@ jobs:
 
           for required in \
             __constructor book update_booking lock_escrow check_in complete execute_split \
-            cancel_by_host cancel_by_traveller open_dispute resolve_dispute \
+            cancel_by_host cancel_by_traveller cancel_with_terms open_dispute resolve_dispute \
             get_config get_booking get_booking_state get_booking_id_by_ref get_booking_by_ref \
             get_total_escrowed get_cancel_settlement upgrade contract_version
           do

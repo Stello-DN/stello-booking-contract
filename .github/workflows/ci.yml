@@ -67,7 +67,7 @@ jobs:
             fi
           done
 
-          for required in __constructor book lock_escrow execute_split cancel_by_host cancel_by_traveller open_dispute resolve_dispute get_config get_total_escrowed; do
+          for required in __constructor book lock_escrow execute_split cancel_by_host cancel_by_traveller cancel_with_terms open_dispute resolve_dispute get_config get_total_escrowed; do
             if ! printf '%s\n' "${INTERFACE}" | grep -E -q "fn[[:space:]]+${required}\\b|fn[[:space:]]+${required}\\("; then
               echo "::error::Required entrypoint missing from WASM interface: ${required}"
               exit 1
