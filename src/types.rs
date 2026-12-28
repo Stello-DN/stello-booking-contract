@@ -129,5 +129,11 @@ pub const SECONDS_PER_WEEK: u64 = 7 * 24 * 60 * 60;
 pub const FOUR_WEEKS: u64 = 4 * SECONDS_PER_WEEK;
 pub const TWO_WEEKS: u64 = 2 * SECONDS_PER_WEEK;
 
+/// Refund and Operations shares when a Traveller cancels, by window:
+/// `>= 4 weeks`, `>= 2 weeks` and `< 2 weeks` before the start.
+/// The Host receives the rest.
+pub const DEFAULT_REFUND_BPS: [u32; 3] = [7000, 5000, 0];
+pub const CANCEL_OPS_BPS: [u32; 3] = [1500, 1500, 2000];
+
 /// Default host cancel fee: $5 USDC with 7 decimals.
 pub const DEFAULT_HOST_CANCEL_FEE: i128 = 50_000_000;

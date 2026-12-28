@@ -961,6 +961,112 @@ fn traveller_cancel_less_than_two_weeks() {
 }
 
 #[test]
+fn cancel_with_terms_pays_the_accepted_refund() {
+    let terms = (10_000u32, 9_000u32, 5_000u32);
+    for (until_start, shares) in [
+        (FOUR_WEEKS, (100i128, 0i128, 0i128)),
+        (FOUR_WEEKS - 1, (90, 0, 10)),
+        (TWO_WEEKS, (90, 0, 10)),
+        (TWO_WEEKS - 1, (50, 30, 20)),
+    ] {
+        let ctx = setup();
+        ctx.env.ledger().with_mut(|l| l.timestamp = 0);
+        let booking_id = ctx.reach_escrowed(100, until_start);
+
+        let s = ctx.client().cancel_with_terms(&booking_id, &terms);
+        assert_eq!((s.traveller_amount, s.host_amount, s.ops_amount), shares);
+        assert_eq!(ctx.client().get_cancel_settlement(&booking_id), s);
+
+        let b = ctx.client().get_booking(&booking_id);
+        assert_eq!(b.state, BookingState::Cancelled);
+        assert_eq!(b.cancelled_by, crate::CancelledBy::Traveller);
+        assert!(b.settled && b.was_cancelled);
+        assert_eq!(b.escrow_amount, 0);
+
+        let token = ctx.token_client();
+        assert_eq!(token.balance(&ctx.traveller), shares.0);
+        assert_eq!(token.balance(&ctx.host), shares.1);
+        assert_eq!(token.balance(&ctx.ops), shares.2);
+        assert_eq!(token.balance(&ctx.contract_id), 0);
+        assert_eq!(ctx.client().get_total_escrowed(), 0);
+    }
+}
+
+#[test]
+fn cancel_with_default_terms_matches_cancel_by_traveller() {
+    for until_start in [FOUR_WEEKS, FOUR_WEEKS - 1, TWO_WEEKS, TWO_WEEKS - 1] {
+        let ctx = setup();
+        ctx.env.ledger().with_mut(|l| l.timestamp = 0);
+        let first = ctx.reach_escrowed(12_345_679, until_start);
+        let second = ctx.reach_escrowed(12_345_679, until_start);
+        assert_eq!(
+            ctx.client().cancel_by_traveller(&first),
+            ctx.client().cancel_with_terms(&second, &(7_000, 5_000, 0))
+        );
+    }
+}
+
+#[test]
+fn cancel_with_terms_rejects_bad_terms_and_repeats() {
+    let ctx = setup();
+    ctx.env.ledger().with_mut(|l| l.timestamp = 0);
+    let booking_id = ctx.reach_escrowed(100, FOUR_WEEKS);
+    for bad in [(10_001u32, 0u32, 0u32), (5_000, 6_000, 0), (5_000, 0, 1)] {
+        assert_eq!(
+            ctx.client().try_cancel_with_terms(&booking_id, &bad),
+            Err(Ok(Error::InvalidRefundTerms))
+        );
+    }
+    assert_eq!(ctx.token_client().balance(&ctx.contract_id), 100);
+
+    let terms = (10_000, 5_000, 0);
+    ctx.client().cancel_with_terms(&booking_id, &terms);
+    assert_eq!(
+        ctx.client().try_cancel_with_terms(&booking_id, &terms),
+        Err(Ok(Error::AlreadyCancelled))
+    );
+    assert_eq!(
+        ctx.client().try_cancel_by_traveller(&booking_id),
+        Err(Ok(Error::AlreadyCancelled))
+    );
+
+    let unpaid = ctx.fund_and_book(100, FOUR_WEEKS);
+    let completed = ctx.reach_completed(100);
+    for id in [unpaid, completed] {
+        assert_eq!(
+            ctx.client().try_cancel_with_terms(&id, &terms),
+            Err(Ok(Error::InvalidStateTransition))
+        );
+    }
+}
+
+#[test]
+fn cancel_with_terms_needs_stello() {
+    let ctx = setup();
+    ctx.env.ledger().with_mut(|l| l.timestamp = 0);
+    let booking_id = ctx.reach_escrowed(100, FOUR_WEEKS);
+    let terms = (10_000u32, 5_000u32, 0u32);
+    for (signer, allowed) in [
+        (&ctx.traveller, false),
+        (&ctx.host, false),
+        (&ctx.stello, true),
+    ] {
+        ctx.env.set_auths(&[]);
+        ctx.env.mock_auths(&[MockAuth {
+            address: signer,
+            invoke: &MockAuthInvoke {
+                contract: &ctx.contract_id,
+                fn_name: "cancel_with_terms",
+                args: (booking_id, terms).into_val(&ctx.env),
+                sub_invokes: &[],
+            },
+        }]);
+        let result = ctx.client().try_cancel_with_terms(&booking_id, &terms);
+        assert_eq!(result.is_ok(), allowed);
+    }
+}
+
+#[test]
 fn traveller_cancel_rejects_invalid_state() {
     let ctx = setup();
     let amount = 100i128;

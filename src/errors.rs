@@ -30,4 +30,6 @@ pub enum Error {
     SettlementNotFound = 20,
     /// `booking_ref` already maps to an on-chain booking (idempotency / uniqueness).
     DuplicateBookingRef = 21,
+    /// Refund terms above 100%, or lower for an earlier cancellation.
+    InvalidRefundTerms = 22,
 }

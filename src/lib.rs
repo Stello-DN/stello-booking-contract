@@ -14,7 +14,7 @@
 //!
 //! ## Roles
 //! - **Stello wallet:** `book`, `update_booking`, `check_in`, `complete`,
-//!   `execute_split`, `cancel_by_traveller`, `open_dispute`, `resolve_dispute`,
+//!   `execute_split`, `cancel_by_traveller`, `cancel_with_terms`, `open_dispute`, `resolve_dispute`,
 //!   and `upgrade` (sole WASM upgrade authority).
 //! - **Traveller:** `lock_escrow` only (`booking.traveller.require_auth()`; funds
 //!   their own USDC into escrow).
@@ -40,7 +40,7 @@ mod test;
 mod test_token;
 
 pub use errors::Error;
-pub use refund::compute_refund;
+pub use refund::{compute_refund, validate_refund_terms};
 pub use split::{compute_bps_amounts, compute_completion_split};
 pub use state_machine::{is_terminal, validate_transition};
 pub use storage::{
@@ -427,91 +427,24 @@ impl StelloBookingContract {
     /// - `2–4 weeks`: Traveller 50% / Host 35% / Ops 15%
     /// - `< 2 weeks`: Traveller 0% / Host 80% / Ops 20%
     pub fn cancel_by_traveller(env: Env, booking_id: u64) -> Result<CancelSettlement, Error> {
-        let config = require_config(&env)?;
-        require_stello(&config);
-        let mut booking = require_booking(&env, booking_id)?;
+        cancel_for_traveller(&env, booking_id, &DEFAULT_REFUND_BPS)
+    }
 
-        if booking.was_cancelled || booking.state == BookingState::Cancelled {
-            return Err(Error::AlreadyCancelled);
-        }
-        if booking.settled {
-            return Err(Error::AlreadySettled);
-        }
-        if booking.state != BookingState::Escrowed {
-            return Err(Error::InvalidStateTransition);
-        }
-        validate_transition(booking.state, BookingState::Cancelled)?;
-        if booking.escrow_amount <= 0 {
-            return Err(Error::InvalidAmount);
-        }
-
-        require_solvency(&env, &config.token)?;
-
-        let now = env.ledger().timestamp();
-        let escrow = booking.escrow_amount;
-        let settlement = compute_refund(escrow, booking.start_time, now, CancelledBy::Traveller)?;
-        let total = settlement
-            .traveller_amount
-            .checked_add(settlement.host_amount)
-            .and_then(|v| v.checked_add(settlement.ops_amount))
-            .ok_or(Error::MathError)?;
-        if total != escrow {
-            return Err(Error::MathError);
-        }
-
-        booking.state = BookingState::Cancelled;
-        booking.was_cancelled = true;
-        booking.cancelled_by = CancelledBy::Traveller;
-        booking.settled = true;
-        booking.escrow_amount = 0;
-        set_booking(&env, &booking);
-        set_cancel_settlement(&env, booking_id, &settlement);
-        decrease_total_escrowed(&env, escrow)?;
-
-        let contract = env.current_contract_address();
-        let token_client = token::TokenClient::new(&env, &config.token);
-        transfer_from_contract(
-            &token_client,
-            &contract,
-            &booking.traveller,
-            settlement.traveller_amount,
-        );
-        transfer_from_contract(
-            &token_client,
-            &contract,
-            &booking.host,
-            settlement.host_amount,
-        );
-        transfer_from_contract(
-            &token_client,
-            &contract,
-            &config.ops_pool,
-            settlement.ops_amount,
-        );
-
-        BookingCancelled {
-            booking_id,
-            by_host: false,
-            traveller_amount: settlement.traveller_amount,
-            host_amount: settlement.host_amount,
-            ops_amount: settlement.ops_amount,
-        }
-        .publish(&env);
-
-        SettlementExecuted {
-            booking_id,
-            settlement_type: SettlementType::TravellerCancel,
-            traveller_amount: settlement.traveller_amount,
-            host_amount: settlement.host_amount,
-            ops_amount: settlement.ops_amount,
-            review_amount: 0,
-            qa_amount: 0,
-            o2o_amount: 0,
-            timestamp: now,
-        }
-        .publish(&env);
-
-        Ok(settlement)
+    /// Traveller cancellation while `Escrowed`, with the refund terms that the
+    /// Traveller accepted when booking. **Auth:** Stello.
+    ///
+    /// `refund_bps` holds the refund for `>= 4 weeks`, `2–4 weeks` and `< 2 weeks`
+    /// before `start_time`. Ledger time picks one. Operations keeps 15% / 15% / 20%,
+    /// or what is left when that is less, and the Host receives the rest. The terms
+    /// are not stored with the booking, so this trusts Stello to send the right ones.
+    pub fn cancel_with_terms(
+        env: Env,
+        booking_id: u64,
+        refund_bps: (u32, u32, u32),
+    ) -> Result<CancelSettlement, Error> {
+        let terms = [refund_bps.0, refund_bps.1, refund_bps.2];
+        validate_refund_terms(&terms)?;
+        cancel_for_traveller(&env, booking_id, &terms)
     }
 
     /// Host cancellation while `Escrowed`. **Auth:** booking host only (not Stello).
@@ -892,6 +825,104 @@ fn require_solvency(env: &Env, token_addr: &Address) -> Result<(), Error> {
         return Err(Error::Insolvent);
     }
     Ok(())
+}
+
+fn cancel_for_traveller(
+    env: &Env,
+    booking_id: u64,
+    refund_bps: &[u32; 3],
+) -> Result<CancelSettlement, Error> {
+    let config = require_config(env)?;
+    require_stello(&config);
+    let mut booking = require_booking(env, booking_id)?;
+
+    if booking.was_cancelled || booking.state == BookingState::Cancelled {
+        return Err(Error::AlreadyCancelled);
+    }
+    if booking.settled {
+        return Err(Error::AlreadySettled);
+    }
+    if booking.state != BookingState::Escrowed {
+        return Err(Error::InvalidStateTransition);
+    }
+    validate_transition(booking.state, BookingState::Cancelled)?;
+    if booking.escrow_amount <= 0 {
+        return Err(Error::InvalidAmount);
+    }
+
+    require_solvency(env, &config.token)?;
+
+    let now = env.ledger().timestamp();
+    let escrow = booking.escrow_amount;
+    let settlement = compute_refund(
+        escrow,
+        booking.start_time,
+        now,
+        CancelledBy::Traveller,
+        refund_bps,
+    )?;
+    let total = settlement
+        .traveller_amount
+        .checked_add(settlement.host_amount)
+        .and_then(|v| v.checked_add(settlement.ops_amount))
+        .ok_or(Error::MathError)?;
+    if total != escrow {
+        return Err(Error::MathError);
+    }
+
+    booking.state = BookingState::Cancelled;
+    booking.was_cancelled = true;
+    booking.cancelled_by = CancelledBy::Traveller;
+    booking.settled = true;
+    booking.escrow_amount = 0;
+    set_booking(env, &booking);
+    set_cancel_settlement(env, booking_id, &settlement);
+    decrease_total_escrowed(env, escrow)?;
+
+    let contract = env.current_contract_address();
+    let token_client = token::TokenClient::new(env, &config.token);
+    transfer_from_contract(
+        &token_client,
+        &contract,
+        &booking.traveller,
+        settlement.traveller_amount,
+    );
+    transfer_from_contract(
+        &token_client,
+        &contract,
+        &booking.host,
+        settlement.host_amount,
+    );
+    transfer_from_contract(
+        &token_client,
+        &contract,
+        &config.ops_pool,
+        settlement.ops_amount,
+    );
+
+    BookingCancelled {
+        booking_id,
+        by_host: false,
+        traveller_amount: settlement.traveller_amount,
+        host_amount: settlement.host_amount,
+        ops_amount: settlement.ops_amount,
+    }
+    .publish(env);
+
+    SettlementExecuted {
+        booking_id,
+        settlement_type: SettlementType::TravellerCancel,
+        traveller_amount: settlement.traveller_amount,
+        host_amount: settlement.host_amount,
+        ops_amount: settlement.ops_amount,
+        review_amount: 0,
+        qa_amount: 0,
+        o2o_amount: 0,
+        timestamp: now,
+    }
+    .publish(env);
+
+    Ok(settlement)
 }
 
 fn transfer_from_contract(

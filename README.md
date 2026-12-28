@@ -45,7 +45,7 @@ Note: an RPC provider may still charge for simulation calls; that is separate fr
 
 | Actor | Actions |
 |-------|---------|
-| Stello wallet | `book`, `update_booking`, `check_in`, `complete`, `execute_split`, `cancel_by_traveller`, `open_dispute`, `resolve_dispute`, `upgrade` |
+| Stello wallet | `book`, `update_booking`, `check_in`, `complete`, `execute_split`, `cancel_by_traveller`, `cancel_with_terms`, `open_dispute`, `resolve_dispute`, `upgrade` |
 | Traveller | `lock_escrow` only (`booking.traveller.require_auth()`; USDC transfer from Traveller into escrow) |
 | Host wallet | `cancel_by_host` only (`booking.host.require_auth()`; `$5` fee from host wallet, not escrow) |
 
@@ -82,6 +82,7 @@ Gate upgrades with CI (fmt/test/clippy), exact-artifact hash checks, Testnet val
 
 - **Completed:** Host 80% / Ops 10% / Review 5% / QA 3% / O2O 2% (push in `execute_split`)
 - **Traveller cancel:** ≥4w 70/15/15; 2–4w 50/35/15; &lt;2w 0/80/20 (traveller/host/ops)
+- **Traveller cancel with terms:** `cancel_with_terms` takes the refund for each of these windows in basis points, at most 10,000 and never less for cancelling earlier. Ops keeps 15% / 15% / 20%, or what is left when that is less, and the host gets the rest. The terms are not stored, so Stello has to send those that the Traveller accepted
 - **Host cancel:** 100% escrow → traveller; + `host_cancel_fee` USDC from host → ops (default `50_000_000` = $5 @ 7 decimals)
 - **Dispute:** custom BPS shares summing to `10_000`
 - **Recovery:** if `execute_split` fails, booking stays `Completed` + unsettled; Stello may `open_dispute` then `resolve_dispute`
